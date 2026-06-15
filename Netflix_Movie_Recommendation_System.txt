@@ -1,0 +1,82 @@
+import pandas as pd
+from sklearn.metrics.pairwise import cosine_similarity
+from sklearn.feature_extraction.text import TfidfVectorizer
+
+movies = pd.DataFrame({
+    "movie_id": [1,2,3,4,5,6,7],
+    "title": [
+        "Inception",
+        "Interstellar",
+        "The Dark Knight",
+        "Avengers",
+        "Titanic",
+        "Joker",
+        "John Wick"
+    ],
+    "genre": [
+        "Sci-Fi Thriller",
+        "Sci-Fi Drama",
+        "Action Crime",
+        "Action Fantasy",
+        "Romance Drama",
+        "Crime Drama",
+        "Action Thriller"
+    ]
+})
+
+ratings = pd.DataFrame({
+    "user_id":  [1,1,1,2,2,3,3,4,4,5],
+    "movie_id": [1,2,3,1,4,2,5,3,6,7],
+    "rating":   [5,4,5,4,5,5,4,4,5,5]
+})
+
+rating_matrix = ratings.pivot_table(
+    index="user_id",
+    columns="movie_id",
+    values="rating"
+).fillna(0)
+
+user_similarity = pd.DataFrame(
+    cosine_similarity(rating_matrix),
+    index=rating_matrix.index,
+    columns=rating_matrix.index
+)
+
+def recommend_cf(user_id, top_n=3):
+    watched = ratings[ratings.user_id == user_id].movie_id.tolist()
+    similar_users = user_similarity[user_id].sort_values(ascending=False)[1:]
+    scores = {}
+    for other_user, sim in similar_users.items():
+        other_ratings = ratings[ratings.user_id == other_user]
+        for _, row in other_ratings.iterrows():
+            if row.movie_id not in watched:
+                scores[row.movie_id] = scores.get(row.movie_id, 0) + sim * row.rating
+    ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)[:top_n]
+    return movies[movies.movie_id.isin([i[0] for i in ranked])]["title"]
+
+tfidf = TfidfVectorizer(stop_words="english")
+genre_matrix = tfidf.fit_transform(movies["genre"])
+content_similarity = cosine_similarity(genre_matrix)
+
+def recommend_content(movie_title, top_n=3):
+    idx = movies[movies.title == movie_title].index[0]
+    scores = list(enumerate(content_similarity[idx]))
+    scores = sorted(scores, key=lambda x: x[1], reverse=True)[1:top_n+1]
+    return movies.iloc[[i[0] for i in scores]]["title"]
+
+def hybrid_recommend(user_id):
+    cf_result = recommend_cf(user_id)
+    if not cf_result.empty:
+        return cf_result
+    last_movie_id = ratings[ratings.user_id == user_id].movie_id.iloc[-1]
+    last_movie = movies[movies.movie_id == last_movie_id].title.values[0]
+    return recommend_content(last_movie)
+
+print("\nAvailable Users:", ratings.user_id.unique())
+uid = int(input("Enter User ID: "))
+
+result = hybrid_recommend(uid)
+
+print("\nRecommended Movies:")
+for movie in result:
+    print(movie)
